@@ -1,0 +1,26 @@
+The Primer — PWA servita da FastAPI, dati in SQLite (data/primer.db)
+
+1. python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+2. .venv/bin/python server/main.py
+3. Apri http://127.0.0.1:8000
+   Dal telefono, sulla stessa rete, usa l'indirizzo del computer.
+
+Profilo, lezioni, sessioni e impostazioni finiscono nel database.
+Le tabelle sono kv (copia fedele delle chiavi), settings, lessons e sessions.
+
+Per installarla come app:
+   - iPhone (Safari): Condividi -> Aggiungi alla schermata Home
+   - Android (Chrome): menu -> Installa app
+Funziona anche offline (senza AI: Ollie usa le regole integrate).
+
+AI: copia .env.example in .env (cp -n .env.example .env — il -n non sovrascrive un .env già esistente) e metti la chiave OpenAI in OPENAI_API_KEY. Il server la usa per
+   - /api/llm         Ollie che ragiona (OPENAI_MODEL, opzionale OPENAI_MODEL_SMART)
+   - /api/transcribe  voce del bambino -> testo (OPENAI_TRANSCRIBE_MODEL, VOICE_LANGUAGE)
+   - /api/tts         voce di Ollie (OPENAI_TTS_MODEL, OPENAI_TTS_VOICE, OPENAI_TTS_SPEED)
+La chiave non arriva mai al browser. Dopo aver cambiato .env riavvia il server.
+Il microfono nel browser funziona solo su https o su localhost: dal telefono via
+http://IP-del-computer Ollie ti ascolta col riconoscimento vocale del browser, se c'è.
+Per aggiornare il sito già pubblicato su the-primer-ollie.netlify.app: Netlify -> sito -> Deploys -> trascina questa cartella.
+
+Cosa ha capito la voce: ogni trascrizione compare nel terminale ("🎙️ sentito: «…»")
+e resta nel database (tabella voice_log). Le ultime: http://127.0.0.1:8000/api/voice-log

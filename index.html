@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>The Primer</title>
+    <meta name="description" content="The Primer: i compiti della maestra, guidati a voce da Ollie. Il bambino capisce prima di fare, e l'AI non dà mai la soluzione." />
+    <meta name="theme-color" content="#1d2a6b" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="The Primer" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <script>
+      (function () {
+        var SYNC = /^(pr-|lk-|lumina-)/;
+        var SECRET = { "pr-llm": 1, "pr-claude-key": 1, "pr-groq-key": 1, "lumina-gemini-key": 1 };
+        var PREFIX = { test: function (k) { return SYNC.test(k) && !SECRET[k]; } };
+        var ls = window.localStorage;
+        var proto = window.Storage && Storage.prototype;
+        var orig = {
+          setItem: (proto && proto.setItem) || ls.setItem,
+          removeItem: (proto && proto.removeItem) || ls.removeItem,
+          clear: (proto && proto.clear) || ls.clear,
+          getItem: (proto && proto.getItem) || ls.getItem,
+          key: (proto && proto.key) || ls.key
+        };
+
+        function readLocal() {
+          var out = {};
+          for (var i = 0; i < ls.length; i++) {
+            var k = orig.key.call(ls, i);
+            if (k && PREFIX.test(k)) out[k] = orig.getItem.call(ls, k);
+          }
+          return out;
+        }
+
+        function syncReq(method, url, body) {
+          var x = new XMLHttpRequest();
+          x.open(method, url, false);
+          if (body != null) {
+            x.setRequestHeader("Content-Type", "application/json");
+            x.send(JSON.stringify(body));
+          } else {
+            x.send();
+          }
+          if (x.status < 200 || x.status >= 300) throw new Error(String(x.status));
+          return x.responseText ? JSON.parse(x.responseText) : null;
+        }
+
+        var server = null;
+        try { server = syncReq("GET", "/api/store"); } catch (e) { server = null; }
+
+        if (server && server.items) {
+          var local = readLocal();
+          var remote = server.items;
+          var remoteKeys = Object.keys(remote);
+          if (!remoteKeys.length && Object.keys(local).length) {
+            try {
+              syncReq("POST", "/api/store", { items: local, deleted: [] });
+              remote = local;
+            } catch (e) {}
+          }
+          if (Object.keys(remote).length) {
+            Object.keys(local).forEach(function (k) {
+              if (!Object.prototype.hasOwnProperty.call(remote, k)) orig.removeItem.call(ls, k);
+            });
+            Object.keys(remote).forEach(function (k) {
+              if (!PREFIX.test(k)) return;
+              var v = remote[k];
+              if (v == null) orig.removeItem.call(ls, k);
+              else orig.setItem.call(ls, k, String(v));
+            });
+          }
+        }
+
+        // AI from the server's .env: the app's own proxy settings, filled in when left empty.
+        var ai = null;
+        try { ai = syncReq("GET", "/api/ai-config"); } catch (e) { ai = null; }
+        if (ai) {
+          if (ai.llm && !orig.getItem.call(ls, "pr-llm-proxy")) orig.setItem.call(ls, "pr-llm-proxy", "/api/llm");
+          if (ai.transcribe && !orig.getItem.call(ls, "pr-transcribe-proxy")) orig.setItem.call(ls, "pr-transcribe-proxy", "/api/transcribe");
+          if (ai.tts && !orig.getItem.call(ls, "lumina-gemini-key")) installServerVoice();
+        }
+
+        // Ollie speaks through window.speechSynthesis; route each sentence to /api/tts instead,
+        // falling back to the browser voice if the server or audio playback fails.
+        function installServerVoice() {
+          var real = window.speechSynthesis;
+          if (!real || typeof Audio === "undefined") return;
+          var current = null, gen = 0;
+          function stop() {
+            gen++;
+            if (current) { try { current.pause(); } catch (e) {} current = null; }
+          }
+          var shim = {
+            speak: function (u) {
+              var my = gen, text = String(u.text || "").trim();
+              var done = function () { if (my === gen && typeof u.onend === "function") u.onend({}); };
+              var fallback = function () { if (my === gen) real.speak(u); };
+              if (!text) { done(); return; }
+              fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text }) })
+                .then(function (r) { if (!r.ok) throw new Error(r.status); return r.blob(); })
+                .then(function (b) {
+                  if (my !== gen) return;
+                  var url = URL.createObjectURL(b), a = new Audio(url);
+                  current = a;
+                  a.onended = function () { URL.revokeObjectURL(url); if (current === a) current = null; done(); };
+                  a.onerror = function () { URL.revokeObjectURL(url); fallback(); };
+                  var p = a.play();
+                  if (p && p.catch) p.catch(function () { URL.revokeObjectURL(url); fallback(); });
+                })
+                .catch(fallback);
+            },
+            cancel: function () { stop(); real.cancel(); },
+            pause: function () { if (current) current.pause(); real.pause(); },
+            resume: function () { if (current) current.play(); real.resume(); },
+            getVoices: function () { return real.getVoices(); },
+            addEventListener: function () { return real.addEventListener.apply(real, arguments); },
+            removeEventListener: function () { return real.removeEventListener.apply(real, arguments); }
+          };
+          Object.defineProperty(shim, "speaking", { get: function () { return !!current || real.speaking; } });
+          Object.defineProperty(shim, "pending", { get: function () { return real.pending; } });
+          Object.defineProperty(shim, "paused", { get: function () { return real.paused; } });
+          Object.defineProperty(shim, "onvoiceschanged", {
+            get: function () { return real.onvoiceschanged; },
+            set: function (f) { real.onvoiceschanged = f; }
+          });
+          try { Object.defineProperty(window, "speechSynthesis", { configurable: true, value: shim }); } catch (e) {}
+        }
+
+        var pending = new Map();
+        var timer = 0;
+        function flush() {
+          timer = 0;
+          if (!pending.size) return;
+          var items = {};
+          var deleted = [];
+          pending.forEach(function (v, k) {
+            if (v === null) deleted.push(k);
+            else items[k] = v;
+          });
+          pending.clear();
+          fetch("/api/store", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items: items, deleted: deleted }),
+            keepalive: true
+          }).catch(function () {});
+        }
+        function queue(k, v) {
+          if (!PREFIX.test(k)) return;
+          pending.set(k, v);
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(flush, 40);
+        }
+        window.addEventListener("pagehide", function () {
+          if (timer) clearTimeout(timer);
+          flush();
+        });
+
+        function setItem(k, v) {
+          var text = String(v);
+          orig.setItem.call(this, k, text);
+          if (this === ls) queue(String(k), text);
+        }
+        function removeItem(k) {
+          orig.removeItem.call(this, k);
+          if (this === ls) queue(String(k), null);
+        }
+        function clear() {
+          if (this !== ls) { orig.clear.call(this); return; }
+          var keys = [];
+          for (var i = 0; i < ls.length; i++) {
+            var k = orig.key.call(ls, i);
+            if (k && PREFIX.test(k)) keys.push(k);
+          }
+          orig.clear.call(this);
+          keys.forEach(function (k) { queue(k, null); });
+        }
+        function install(name, fn) {
+          try {
+            Object.defineProperty(ls, name, { configurable: true, writable: true, value: fn });
+          } catch (e) {}
+          if (proto) { try { proto[name] = fn; } catch (e) {} }
+        }
+        install("setItem", setItem);
+        install("removeItem", removeItem);
+        install("clear", clear);
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-R3x1t2a9.voice3.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-nzlskRND.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
