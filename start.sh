@@ -1,7 +1,7 @@
 #!/bin/sh
 # Avvia (o riavvia) il backend di The Primer.
 cd "$(dirname "$0")" || exit 1
-PORT="${PRIMER_PORT:-8000}"
+PORT="${PRIMER_PORT:-8210}"
 
 # 1. Ferma il backend già in esecuzione, se c'è.
 OLD=$(pgrep -f "server/main.py")
